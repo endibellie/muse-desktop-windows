@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Net.Http;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Threading;
@@ -229,6 +230,7 @@ public sealed class MainForm : Form
 
     private async void OnLoad(object? sender, EventArgs e)
     {
+        _ = CheckForUpdateAsync();
         try
         {
             Directory.CreateDirectory(_dataDir);
@@ -363,6 +365,16 @@ public sealed class MainForm : Form
         return fallback;
     }
 
+    internal static string ReadAppString(string dataDir, string name)
+    {
+        if (ReadAppSettings(dataDir)[name] is JsonValue v &&
+            v.TryGetValue<string>(out var s))
+        {
+            return s;
+        }
+        return "";
+    }
+
     // Links that leave the app's own site open in the system default
     // browser instead of inside the app, unless the user turns it off.
     internal static bool ReadOpenLinksInDefaultBrowser(string dataDir) =>
@@ -370,6 +382,14 @@ public sealed class MainForm : Form
 
     internal static void WriteOpenLinksInDefaultBrowser(string dataDir, bool value) =>
         WriteAppSetting(dataDir, "openLinksInDefaultBrowser", JsonValue.Create(value));
+
+    // Startup update check against this fork's releases (see the update
+    // section further down). On by default.
+    internal static bool ReadCheckForUpdates(string dataDir) =>
+        ReadAppBool(dataDir, "checkForUpdates", true);
+
+    internal static void WriteCheckForUpdates(string dataDir, bool value) =>
+        WriteAppSetting(dataDir, "checkForUpdates", JsonValue.Create(value));
 
     // True when a navigation target is an http(s) page outside the
     // app's own site family (the home host or one of its subdomains).
@@ -396,6 +416,99 @@ public sealed class MainForm : Form
             Process.Start(new ProcessStartInfo(uri) { UseShellExecute = true });
         }
         catch { /* losing one hand-off beats breaking the app over it */ }
+    }
+
+    // ---------- Update check ----------
+
+    private const string LatestReleaseApi =
+        "https://api.github.com/repos/endibellie/muse-desktop-windows/releases/latest";
+    private const string LatestReleasePage =
+        "https://github.com/endibellie/muse-desktop-windows/releases/latest";
+
+    private ToolStripMenuItem? _updateItem;
+
+    private static string AppVersion =>
+        typeof(MainForm).Assembly.GetName().Version is { } v
+            ? v.Major + "." + v.Minor + "." + Math.Max(v.Build, 0)
+            : "0.0.0";
+
+    // Fired and forgotten from OnLoad. Every failure mode (offline,
+    // rate limited, unexpected reply) is silent: an update check
+    // should never be the reason the app annoys anyone or breaks.
+    private async Task CheckForUpdateAsync()
+    {
+        try
+        {
+            if (!ReadCheckForUpdates(_dataDir)) return;
+
+            string tag;
+            using (var http = new HttpClient())
+            {
+                http.DefaultRequestHeaders.UserAgent.ParseAdd(
+                    "MuseDesktop/" + AppVersion + " (update check)");
+                var json = await http.GetStringAsync(LatestReleaseApi);
+                using var doc = JsonDocument.Parse(json);
+                tag = doc.RootElement.GetProperty("tag_name").GetString() ?? "";
+            }
+            var latest = tag.TrimStart('v', 'V');
+            if (latest.Length == 0 || !IsNewerVersion(latest, AppVersion)) return;
+
+            BeginInvoke(new Action(() => ShowUpdateAvailable(tag)));
+        }
+        catch { /* silent by design */ }
+    }
+
+    private void ShowUpdateAvailable(string tag)
+    {
+        if (_tray?.ContextMenuStrip is not { } menu) return;
+        if (_updateItem is null)
+        {
+            _updateItem = new ToolStripMenuItem("Update available: " + tag);
+            _updateItem.Click += (_, _) => OpenInDefaultBrowser(LatestReleasePage);
+            menu.Items.Insert(0, _updateItem);
+        }
+        else
+        {
+            _updateItem.Text = "Update available: " + tag;
+        }
+
+        // One balloon per version, not one per launch: the tag last
+        // announced is remembered in app-settings.json.
+        if (ReadAppString(_dataDir, "lastUpdateNotifiedTag") != tag)
+        {
+            try
+            {
+                WriteAppSetting(_dataDir, "lastUpdateNotifiedTag", JsonValue.Create(tag));
+            }
+            catch { /* the balloon may repeat next launch; harmless */ }
+            _tray.ShowBalloonTip(10000, "Muse update available",
+                "Version " + tag + " is ready to download.", ToolTipIcon.Info);
+        }
+    }
+
+    private static bool IsNewerVersion(string candidate, string current)
+    {
+        var a = ParseVersionParts(candidate);
+        var b = ParseVersionParts(current);
+        if (a is null || b is null) return false;
+        for (var i = 0; i < Math.Max(a.Length, b.Length); i++)
+        {
+            var x = i < a.Length ? a[i] : 0;
+            var y = i < b.Length ? b[i] : 0;
+            if (x != y) return x > y;
+        }
+        return false;
+    }
+
+    private static int[]? ParseVersionParts(string text)
+    {
+        var parts = text.Split('.');
+        var nums = new int[parts.Length];
+        for (var i = 0; i < parts.Length; i++)
+        {
+            if (!int.TryParse(parts[i], out nums[i])) return null;
+        }
+        return nums;
     }
 
     // ---------- Muse Bridge (v2) ----------
@@ -511,6 +624,17 @@ public sealed class MainForm : Form
             catch { /* links keep following the value already on disk */ }
         };
         menu.Items.Add(linksItem);
+        var updatesItem = new ToolStripMenuItem("Check for updates")
+        {
+            CheckOnClick = true,
+            Checked = ReadCheckForUpdates(_dataDir),
+        };
+        updatesItem.Click += (_, _) =>
+        {
+            try { WriteCheckForUpdates(_dataDir, updatesItem.Checked); }
+            catch { /* the check keeps the value already on disk */ }
+        };
+        menu.Items.Add(updatesItem);
         menu.Items.Add("Quit Muse", null, (_, _) => Close());
 
         _tray = new NotifyIcon
