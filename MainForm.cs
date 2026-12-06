@@ -371,10 +371,11 @@ public sealed class MainForm : Form
         return "";
     }
 
-    // Links that leave the app's own site open in the system default
-    // browser instead of inside the app, unless the user turns it off.
+    // Links that leave the app's own site open inside the app by
+    // default, or in the system default browser if the user turns
+    // that option on.
     internal static bool ReadOpenLinksInDefaultBrowser(string dataDir) =>
-        ReadAppBool(dataDir, "openLinksInDefaultBrowser", true);
+        ReadAppBool(dataDir, "openLinksInDefaultBrowser", false);
 
     internal static void WriteOpenLinksInDefaultBrowser(string dataDir, bool value) =>
         WriteAppSetting(dataDir, "openLinksInDefaultBrowser", JsonValue.Create(value));

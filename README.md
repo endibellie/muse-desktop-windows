@@ -12,7 +12,7 @@ What this fork changes in v2.3.2:
 
 - The bridge now listens only on the PC itself and its Tailscale addresses by default, with a tray opt-in for listening on the local network.
 - The bridge log records what each call did, and entries can be kept for 7 days, 30 days, or forever.
-- A tray setting chooses whether links open in the default browser or inside the app, and it defaults to the browser.
+- A tray setting chooses whether links open in the default browser or inside the app, and it defaults to inside the app.
 - Launching the app twice brings the existing window forward instead of opening a second copy.
 - The app quietly checks for new versions on startup and shows a tray notice when one exists.
 
