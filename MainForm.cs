@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Threading;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
 
@@ -46,6 +47,7 @@ public sealed class MainForm : Form
         BuildNavBar();
         StartBridge();
         SetupTray();
+        StartShowWindowListener();
 
         RestoreSavedBounds();
 
@@ -282,6 +284,42 @@ public sealed class MainForm : Form
                 MessageBoxButtons.OK,
                 MessageBoxIcon.Error);
         }
+    }
+
+    // ---------- Single instance ----------
+
+    // Program.Main refuses to start a second UI and instead sets this
+    // named event. A background thread waits on it and marshals the
+    // "show yourself" request onto the UI thread.
+    private EventWaitHandle? _showWindowEvent;
+
+    private void StartShowWindowListener()
+    {
+        _showWindowEvent = new EventWaitHandle(
+            false, EventResetMode.AutoReset, Program.ShowWindowEventName);
+        var thread = new Thread(() =>
+        {
+            while (true)
+            {
+                try { _showWindowEvent.WaitOne(); }
+                catch { return; /* disposed while closing */ }
+                try { BeginInvoke(new Action(ShowFromSecondLaunch)); }
+                catch { return; /* window is going away */ }
+            }
+        })
+        { IsBackground = true, Name = "ShowWindowListener" };
+        thread.Start();
+    }
+
+    private void ShowFromSecondLaunch()
+    {
+        if (!Visible) Show();
+        if (WindowState == FormWindowState.Minimized)
+        {
+            WindowState = FormWindowState.Normal;
+        }
+        Activate();
+        BringToFront();
     }
 
     // ---------- App settings ----------
@@ -593,6 +631,7 @@ public sealed class MainForm : Form
         try
         {
             if (_tray is not null) { _tray.Visible = false; _tray.Dispose(); }
+            _showWindowEvent?.Dispose();
             _bridge?.Dispose();
         }
         catch { }
