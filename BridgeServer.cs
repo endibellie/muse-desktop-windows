@@ -12,6 +12,7 @@ using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Windows.Automation;
 using System.Runtime.InteropServices;
 using Microsoft.VisualBasic.FileIO;
@@ -107,29 +108,61 @@ public sealed class BridgeServer : IDisposable
     // restart. The tray menu in MainForm writes the file.
     public bool ListenOnLocalNetwork { get; }
 
+    // How many days of bridge log to keep (0 keeps it forever). Read
+    // from bridge-settings.json at startup; the tray menu changes it
+    // live through this property and writes the file.
+    public int LogRetentionDays { get; set; }
+
     private static string BridgeSettingsPath(string dataDir) =>
         Path.Combine(dataDir, "bridge-settings.json");
 
-    internal static bool ReadListenOnLocalNetwork(string dataDir)
+    // bridge-settings.json holds small bridge preferences. Every read and
+    // write goes through one JSON object so settings never clobber
+    // each other.
+    private static JsonObject ReadBridgeSettings(string dataDir)
     {
         try
         {
             var path = BridgeSettingsPath(dataDir);
-            if (!File.Exists(path)) return false;
-            using var doc = JsonDocument.Parse(File.ReadAllText(path));
-            return doc.RootElement.ValueKind == JsonValueKind.Object &&
-                   doc.RootElement.TryGetProperty("listenOnLocalNetwork", out var v) &&
-                   v.ValueKind == JsonValueKind.True;
+            if (File.Exists(path) &&
+                JsonNode.Parse(File.ReadAllText(path)) is JsonObject obj)
+            {
+                return obj;
+            }
         }
-        catch { return false; }
+        catch { /* a corrupt settings file reads as all defaults */ }
+        return new JsonObject();
     }
 
-    internal static void WriteListenOnLocalNetwork(string dataDir, bool value)
+    private static void WriteBridgeSetting(string dataDir, string name, JsonNode value)
     {
         Directory.CreateDirectory(dataDir);
-        File.WriteAllText(BridgeSettingsPath(dataDir),
-            JsonSerializer.Serialize(new { listenOnLocalNetwork = value }));
+        var settings = ReadBridgeSettings(dataDir);
+        settings[name] = value;
+        File.WriteAllText(BridgeSettingsPath(dataDir), settings.ToJsonString());
     }
+
+    internal static bool ReadListenOnLocalNetwork(string dataDir) =>
+        ReadBridgeSettings(dataDir)["listenOnLocalNetwork"] is JsonValue v &&
+        v.TryGetValue<bool>(out var b) && b;
+
+    internal static void WriteListenOnLocalNetwork(string dataDir, bool value) =>
+        WriteBridgeSetting(dataDir, "listenOnLocalNetwork", JsonValue.Create(value));
+
+    // Log retention in days: 0 keeps the log forever. The default when
+    // nothing is set is 30 days.
+    internal static int ReadLogRetentionDays(string dataDir)
+    {
+        if (ReadBridgeSettings(dataDir)["logRetentionDays"] is JsonValue v &&
+            v.TryGetValue<int>(out var days) && days >= 0)
+        {
+            return days;
+        }
+        return 30;
+    }
+
+    internal static void WriteLogRetentionDays(string dataDir, int days) =>
+        WriteBridgeSetting(dataDir, "logRetentionDays", JsonValue.Create(days));
 
     private static List<IPAddress> TailnetAddresses()
     {
@@ -160,6 +193,7 @@ public sealed class BridgeServer : IDisposable
         Directory.CreateDirectory(dataDir);
         Token = LoadOrCreateToken();
         ListenOnLocalNetwork = ReadListenOnLocalNetwork(dataDir);
+        LogRetentionDays = ReadLogRetentionDays(dataDir);
         if (ListenOnLocalNetwork)
         {
             // All interfaces covers loopback and the tailnet too.
@@ -386,6 +420,8 @@ public sealed class BridgeServer : IDisposable
     private static string Err(string message) =>
         JsonSerializer.Serialize(new { ok = false, error = message });
 
+    private DateTime _lastLogPrune = DateTime.MinValue;
+
     private void Log(string path, string summary)
     {
         try
@@ -399,9 +435,96 @@ public sealed class BridgeServer : IDisposable
                     summary,
                 });
                 File.AppendAllText(LogPath, line + "\n");
+                PruneLogIfDue();
             }
         }
         catch { /* logging must never break the bridge */ }
+    }
+
+    // Retention pruning runs inside the log lock, at most once an hour,
+    // so a busy bridge does not rewrite the file on every call. Lines
+    // whose timestamp does not parse are always kept.
+    private void PruneLogIfDue()
+    {
+        var days = LogRetentionDays;
+        if (days <= 0) return;
+        var now = DateTime.Now;
+        if (now - _lastLogPrune < TimeSpan.FromHours(1)) return;
+        _lastLogPrune = now;
+        if (!File.Exists(LogPath)) return;
+
+        var cutoff = DateTimeOffset.Now.AddDays(-days);
+        var kept = new List<string>();
+        foreach (var line in File.ReadAllLines(LogPath))
+        {
+            if (LineIsWithinRetention(line, cutoff)) kept.Add(line);
+        }
+        File.WriteAllLines(LogPath, kept);
+    }
+
+    private static bool LineIsWithinRetention(string line, DateTimeOffset cutoff)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(line);
+            if (doc.RootElement.TryGetProperty("t", out var t) &&
+                t.ValueKind == JsonValueKind.String &&
+                DateTimeOffset.TryParse(t.GetString(), out var when))
+            {
+                return when >= cutoff;
+            }
+        }
+        catch { /* fall through: unparseable lines are kept */ }
+        return true;
+    }
+
+    // A short, safe summary of what a call was asked to do, for the log.
+    // It names paths, programs and targets only: never file contents,
+    // written text, base64 data, script bodies or the token.
+    private static string DescribeCall(Request req, string path)
+    {
+        return path switch
+        {
+            "/files/list" or "/files/stat" or "/files/read-text" or
+            "/files/read-base64" or "/files/write-text" or
+            "/files/write-base64" or "/files/mkdir" or "/files/trash" or
+            "/files/delete" or "/files/hash" or "/files/open" or
+            "/files/reveal" => GetStringOpt(req, "path"),
+            "/files/search" => GetStringOpt(req, "root"),
+            "/files/copy" or "/files/move" or "/files/zip" or
+            "/files/unzip" => GetStringOpt(req, "from") + " -> " + GetStringOpt(req, "to"),
+            "/exec/run" => GetStringOpt(req, "program"),
+            "/exec/powershell" => "script, " + GetStringOpt(req, "script").Length + " chars",
+            "/apps/launch" => GetStringOpt(req, "target"),
+            "/apps/focus" or "/apps/close" or "/apps/kill" => AppTarget(req),
+            "/resolve/python" => GetStringOpt(req, "action"),
+            "/express/eval" => "script, " + GetStringOpt(req, "script").Length + " chars",
+            _ => path.StartsWith("/ui/", StringComparison.Ordinal) ? UiTarget(req) : "",
+        };
+    }
+
+    private static string AppTarget(Request req)
+    {
+        var pid = GetInt(req, "pid", 0);
+        if (pid != 0) return "pid " + pid;
+        var name = GetStringOpt(req, "name");
+        return name.Length > 0 ? name : GetStringOpt(req, "title");
+    }
+
+    private static string UiTarget(Request req)
+    {
+        // "title" picks the window. "name" is the element for click and
+        // set-text, and a window matcher for type and key.
+        var title = GetStringOpt(req, "title");
+        var name = GetStringOpt(req, "name");
+        if (title.Length > 0 && name.Length > 0)
+        {
+            return "window '" + title + "', element '" + name + "'";
+        }
+        if (title.Length > 0) return "window '" + title + "'";
+        if (name.Length > 0) return "'" + name + "'";
+        var pid = GetInt(req, "pid", 0);
+        return pid != 0 ? "pid " + pid : "";
     }
 
     public string[] RecentLog(int count = 50)
@@ -452,20 +575,21 @@ public sealed class BridgeServer : IDisposable
             return (423, Err("bridge is paused on the laptop — resume it from the Muse tray icon"));
         }
 
+        var detail = DescribeCall(req, path);
         try
         {
             var result = Route(req, path);
-            Log(path, "ok");
+            Log(path, detail.Length == 0 ? "ok" : "ok " + detail);
             return (200, Ok(result));
         }
         catch (BridgeException ex)
         {
-            Log(path, "error: " + ex.Message);
+            Log(path, "error: " + ex.Message + (detail.Length == 0 ? "" : " (" + detail + ")"));
             return (ex.Status, Err(ex.Message));
         }
         catch (Exception ex)
         {
-            Log(path, "error: " + ex.Message);
+            Log(path, "error: " + ex.Message + (detail.Length == 0 ? "" : " (" + detail + ")"));
             return (400, Err(ex.Message));
         }
     }

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
@@ -344,6 +345,31 @@ public sealed class MainForm : Form
             catch { /* the status window shows the scope actually in effect */ }
         };
         menu.Items.Add(lanItem);
+        var retentionMenu = new ToolStripMenuItem("Log retention");
+        var retentionItems = new List<ToolStripMenuItem>();
+        void AddRetentionItem(string text, int days)
+        {
+            var item = new ToolStripMenuItem(text)
+            {
+                Checked = CurrentLogRetentionDays() == days,
+            };
+            item.Click += (_, _) =>
+            {
+                try { BridgeServer.WriteLogRetentionDays(_dataDir, days); }
+                catch { /* the bridge keeps the value it already has */ }
+                if (_bridge is not null) _bridge.LogRetentionDays = days;
+                foreach (var other in retentionItems)
+                {
+                    other.Checked = ReferenceEquals(other, item);
+                }
+            };
+            retentionItems.Add(item);
+            retentionMenu.DropDownItems.Add(item);
+        }
+        AddRetentionItem("Keep 7 days", 7);
+        AddRetentionItem("Keep 30 days", 30);
+        AddRetentionItem("Keep forever", 0);
+        menu.Items.Add(retentionMenu);
         menu.Items.Add("Quit Muse", null, (_, _) => Close());
 
         _tray = new NotifyIcon
@@ -355,6 +381,9 @@ public sealed class MainForm : Form
         _tray.DoubleClick += (_, _) => ShowBridgeStatus();
         UpdateTrayText();
     }
+
+    private int CurrentLogRetentionDays() =>
+        _bridge?.LogRetentionDays ?? BridgeServer.ReadLogRetentionDays(_dataDir);
 
     private void UpdateTrayText()
     {
@@ -394,7 +423,7 @@ public sealed class MainForm : Form
         {
             Text = "Muse Bridge",
             Width = 560,
-            Height = 450,
+            Height = 484,
             StartPosition = FormStartPosition.CenterParent,
             FormBorderStyle = FormBorderStyle.FixedDialog,
             MaximizeBox = false,
@@ -444,7 +473,13 @@ public sealed class MainForm : Form
             var ts = addresses.FirstOrDefault(a => !a.Contains("127.0.0.1"));
             Clipboard.SetText(ts ?? addresses[0]);
         };
+        var openLog = new Button { Text = "Open log folder", Dock = DockStyle.Bottom, Height = 34 };
+        openLog.Click += (_, _) =>
+        {
+            try { Process.Start("explorer.exe", _dataDir); } catch { }
+        };
         form.Controls.Add(label);
+        form.Controls.Add(openLog);
         form.Controls.Add(copyAddr);
         form.Controls.Add(copyToken);
         form.ShowDialog(this);
