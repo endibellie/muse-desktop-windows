@@ -31,7 +31,9 @@ public sealed class BridgeServer : IDisposable
     private const long MaxBodyBytes = 64 * 1024 * 1024;
     private const long MaxReadFileBytes = 25 * 1024 * 1024;
 
-    private readonly TcpListener _listener;
+    // One listener per address the bridge should answer on (see the
+    // listening scope note at the constructor).
+    private readonly List<TcpListener> _listeners = new();
     private readonly CancellationTokenSource _stop = new();
     private readonly string _dataDir;
     private readonly object _logLock = new();
@@ -96,12 +98,81 @@ public sealed class BridgeServer : IDisposable
     public bool Running { get; private set; }
     public string? LastError { get; private set; }
 
+    // --- Listening scope ---
+    // By default the bridge listens only on loopback and on this machine's
+    // Tailscale addresses (100.64.0.0/10), never on the whole local
+    // network. Setting "listenOnLocalNetwork": true in bridge-settings.json
+    // in the data folder opts in to listening on all interfaces instead.
+    // The setting is read once, here at startup; changing it needs an app
+    // restart. The tray menu in MainForm writes the file.
+    public bool ListenOnLocalNetwork { get; }
+
+    private static string BridgeSettingsPath(string dataDir) =>
+        Path.Combine(dataDir, "bridge-settings.json");
+
+    internal static bool ReadListenOnLocalNetwork(string dataDir)
+    {
+        try
+        {
+            var path = BridgeSettingsPath(dataDir);
+            if (!File.Exists(path)) return false;
+            using var doc = JsonDocument.Parse(File.ReadAllText(path));
+            return doc.RootElement.ValueKind == JsonValueKind.Object &&
+                   doc.RootElement.TryGetProperty("listenOnLocalNetwork", out var v) &&
+                   v.ValueKind == JsonValueKind.True;
+        }
+        catch { return false; }
+    }
+
+    internal static void WriteListenOnLocalNetwork(string dataDir, bool value)
+    {
+        Directory.CreateDirectory(dataDir);
+        File.WriteAllText(BridgeSettingsPath(dataDir),
+            JsonSerializer.Serialize(new { listenOnLocalNetwork = value }));
+    }
+
+    private static List<IPAddress> TailnetAddresses()
+    {
+        var list = new List<IPAddress>();
+        try
+        {
+            foreach (var ni in System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces())
+            {
+                foreach (var addr in ni.GetIPProperties().UnicastAddresses)
+                {
+                    if (addr.Address.AddressFamily != AddressFamily.InterNetwork) continue;
+                    var bytes = addr.Address.GetAddressBytes();
+                    // Tailscale CGNAT range 100.64.0.0/10
+                    if (bytes[0] == 100 && bytes[1] >= 64 && bytes[1] <= 127)
+                    {
+                        list.Add(addr.Address);
+                    }
+                }
+            }
+        }
+        catch { /* loopback alone is a safe fallback */ }
+        return list;
+    }
+
     public BridgeServer(string dataDir)
     {
         _dataDir = dataDir;
         Directory.CreateDirectory(dataDir);
         Token = LoadOrCreateToken();
-        _listener = new TcpListener(IPAddress.Any, Port);
+        ListenOnLocalNetwork = ReadListenOnLocalNetwork(dataDir);
+        if (ListenOnLocalNetwork)
+        {
+            // All interfaces covers loopback and the tailnet too.
+            _listeners.Add(new TcpListener(IPAddress.Any, Port));
+        }
+        else
+        {
+            _listeners.Add(new TcpListener(IPAddress.Loopback, Port));
+            foreach (var ip in TailnetAddresses())
+            {
+                _listeners.Add(new TcpListener(ip, Port));
+            }
+        }
     }
 
     private string TokenPath => Path.Combine(_dataDir, "bridge-token.txt");
@@ -136,27 +207,34 @@ public sealed class BridgeServer : IDisposable
 
     public void Start()
     {
-        try
+        for (var i = 0; i < _listeners.Count; i++)
         {
-            _listener.Start();
-            Running = true;
-            _ = Task.Run(AcceptLoop);
-        }
-        catch (Exception ex)
-        {
-            LastError = ex.Message;
-            Running = false;
+            var listener = _listeners[i];
+            try
+            {
+                listener.Start();
+                // The first listener is the load-bearing one: loopback in
+                // the default scope, all interfaces when opted in.
+                if (i == 0) Running = true;
+                _ = Task.Run(() => AcceptLoop(listener));
+            }
+            catch (Exception ex)
+            {
+                // One bad address (say a tailnet address that went away)
+                // must not take the whole bridge down.
+                LastError = ex.Message;
+            }
         }
     }
 
-    private async Task AcceptLoop()
+    private async Task AcceptLoop(TcpListener listener)
     {
         while (!_stop.IsCancellationRequested)
         {
             TcpClient client;
             try
             {
-                client = await _listener.AcceptTcpClientAsync(_stop.Token);
+                client = await listener.AcceptTcpClientAsync(_stop.Token);
             }
             catch
             {
@@ -339,6 +417,21 @@ public sealed class BridgeServer : IDisposable
 
     // ---------- Routing ----------
 
+    // Constant-time token check: FixedTimeEquals does not stop at the
+    // first mismatched byte the way string equality does. A length
+    // mismatch returns false, which is all the caller needs.
+    private bool IsAuthorized(Request req)
+    {
+        var auth = req.Auth;
+        if (auth is null || !auth.StartsWith("Bearer ", StringComparison.Ordinal))
+        {
+            return false;
+        }
+        var received = Encoding.UTF8.GetBytes(auth["Bearer ".Length..]);
+        var expected = Encoding.UTF8.GetBytes(Token);
+        return CryptographicOperations.FixedTimeEquals(received, expected);
+    }
+
     private (int, string) Dispatch(Request req)
     {
         var path = req.Path.TrimEnd('/');
@@ -349,7 +442,7 @@ public sealed class BridgeServer : IDisposable
             return (200, Ok(new { bridge = "muse", version = "2.3.1", running = Running, paused = Paused }));
         }
 
-        if (req.Auth != "Bearer " + Token)
+        if (!IsAuthorized(req))
         {
             RecordAuthFailure(req);
             return (401, Err("missing or wrong bridge token"));
@@ -1190,7 +1283,10 @@ public sealed class BridgeServer : IDisposable
     public void Dispose()
     {
         _stop.Cancel();
-        try { _listener.Stop(); } catch { }
+        foreach (var listener in _listeners)
+        {
+            try { listener.Stop(); } catch { }
+        }
         Running = false;
     }
 }

@@ -5,6 +5,7 @@ A small HTTP/JSON API that lives **inside** the Muse desktop app and lets your M
 ## Architecture
 
 - The bridge is part of `Muse.exe` — a raw `TcpListener` HTTP/JSON API on **port 8765** (no HttpListener URL-ACL admin hassle). It starts with the app and is controlled from the tray icon: status, pause/resume, open log, quit.
+- **Listening scope:** by default the bridge listens only on loopback (`127.0.0.1`) and on the machine's Tailscale addresses (`100.64.0.0/10`). It does not answer on the local Wi-Fi or LAN at all. If you deliberately want it reachable from other machines on your local network, check **Bridge on local network** in the tray menu (stored as `"listenOnLocalNetwork": true` in `bridge-settings.json` in the same data folder); the change takes effect the next time the app starts, and the bridge then listens on all interfaces.
 - **Auth:** every call except `/health` requires `Authorization: Bearer <token>`. The token is generated on first run (256-bit random) and stored in `%LocalAppData%\MuseDesktop\bridge-token.txt`; the app's Bridge status window shows it with copy buttons.
 - **Audit:** every call is appended to `bridge-log.jsonl` in the same folder, including auth failures with a machine-readable reason and SHA-256 token *fingerprints* (never the token itself), so you can diagnose a bad-token problem without exposing the secret.
 - **Pause:** when paused, everything except `/health` returns `423`.
@@ -12,7 +13,7 @@ A small HTTP/JSON API that lives **inside** the Muse desktop app and lets your M
 
 ## How your Muse reaches it
 
-The intended network is a **private Tailscale tailnet** — no public internet exposure, no port forwarding.
+The intended network is a **private Tailscale tailnet** — no public internet exposure, no port forwarding. The default listening scope above enforces that in the app itself: only this PC and its tailnet addresses can reach the port, unless the local network opt-in is switched on.
 
 The reliable calling pattern (learned the hard way): connect to the PC over **SSH through the tailnet**, read the token from its file *on the PC*, and call `http://127.0.0.1:8765` locally. Some credential proxies fail to substitute stored bearer tokens on tunneled HTTP requests, which shows up in the log as a `surrogate_received` auth failure; the SSH route makes the token never leave the machine. See [SETUP.md](SETUP.md).
 

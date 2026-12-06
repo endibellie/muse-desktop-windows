@@ -42,6 +42,7 @@ Opening projects, uploading assets, text edits, and exporting are the reliable p
 
 ## Safety controls you keep
 
+- **Network scope:** by default the bridge listens only on this PC itself and on its Tailscale addresses, so nothing else on your Wi-Fi or local network can reach it. The tray menu's **Bridge on local network** option widens it to all network interfaces if you ever need that; it takes effect after an app restart, and the Bridge status window shows which scope is in effect.
 - **Pause or close:** tray icon → *Pause bridge*, or just close Muse. The bridge only runs while the app runs.
 - **Audit log:** every call is appended to `%LocalAppData%\MuseDesktop\bridge-log.jsonl`.
 - **Token reset:** close the app, delete `bridge-token.txt` in that folder, reopen — a fresh token is generated (your Muse will need the new one).
