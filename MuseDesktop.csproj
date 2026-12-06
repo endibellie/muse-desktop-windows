@@ -13,7 +13,7 @@
     <AssemblyName>Muse</AssemblyName>
     <RootNamespace>MuseDesktop</RootNamespace>
     <ApplicationIcon>app.ico</ApplicationIcon>
-    <Version>2.3.2</Version>
+    <Version>2.3.3</Version>
     <Product>Muse</Product>
     <Description>Muse desktop app for Windows on ARM — muse.ai in its own window, plus the Muse Bridge for local files and Resolve.</Description>
   </PropertyGroup>

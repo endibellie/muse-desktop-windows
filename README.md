@@ -16,6 +16,8 @@ What this fork changes in v2.3.2:
 - Launching the app twice brings the existing window forward instead of opening a second copy.
 - The app quietly checks for new versions on startup and shows a tray notice when one exists.
 
+New in v2.3.3: the Adobe Express window and its bridge commands are removed, and links now open inside the app by default.
+
 Changes in this fork are tracked in its issues and pull requests.
 
 Meta ships Muse apps for Mac, iOS, and Android, but (as of November 2026) there is no official Windows app — Windows users get the web app only, and the web app can't touch your local files or programs. This project fills that gap.

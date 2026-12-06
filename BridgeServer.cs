@@ -561,7 +561,7 @@ public sealed class BridgeServer : IDisposable
 
         if (path == "/health")
         {
-            return (200, Ok(new { bridge = "muse", version = "2.3.2", running = Running, paused = Paused }));
+            return (200, Ok(new { bridge = "muse", version = "2.3.3", running = Running, paused = Paused }));
         }
 
         if (!IsAuthorized(req))
