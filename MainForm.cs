@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
 
@@ -247,6 +248,21 @@ public sealed class MainForm : Form
                 }
             };
 
+            // Ordinary links that leave muse.ai open in the system
+            // default browser instead (a tray setting, on by default).
+            // Only main-frame navigations are intercepted: popups keep
+            // working through NewWindowRequested above, which sign-in
+            // flows rely on.
+            core.NavigationStarting += (_, args) =>
+            {
+                if (ReadOpenLinksInDefaultBrowser(_dataDir) &&
+                    LeavesSite(args.Uri, "muse.ai"))
+                {
+                    args.Cancel = true;
+                    OpenInDefaultBrowser(args.Uri);
+                }
+            };
+
             // Keep the nav bar's back/forward state and URL current.
             core.NavigationStarting += (_, _) => UpdateNavState();
             core.NavigationCompleted += (_, _) => UpdateNavState();
@@ -266,6 +282,82 @@ public sealed class MainForm : Form
                 MessageBoxButtons.OK,
                 MessageBoxIcon.Error);
         }
+    }
+
+    // ---------- App settings ----------
+
+    // app-settings.json holds small app-wide preferences (separate from
+    // the bridge's own bridge-settings.json). Reads and writes go
+    // through one JSON object so settings never clobber each other.
+    private static string AppSettingsFile(string dataDir) =>
+        Path.Combine(dataDir, "app-settings.json");
+
+    internal static JsonObject ReadAppSettings(string dataDir)
+    {
+        try
+        {
+            var path = AppSettingsFile(dataDir);
+            if (File.Exists(path) &&
+                JsonNode.Parse(File.ReadAllText(path)) is JsonObject obj)
+            {
+                return obj;
+            }
+        }
+        catch { /* a corrupt settings file reads as all defaults */ }
+        return new JsonObject();
+    }
+
+    internal static void WriteAppSetting(string dataDir, string name, JsonNode value)
+    {
+        Directory.CreateDirectory(dataDir);
+        var settings = ReadAppSettings(dataDir);
+        settings[name] = value;
+        File.WriteAllText(AppSettingsFile(dataDir), settings.ToJsonString());
+    }
+
+    internal static bool ReadAppBool(string dataDir, string name, bool fallback)
+    {
+        if (ReadAppSettings(dataDir)[name] is JsonValue v &&
+            v.TryGetValue<bool>(out var b))
+        {
+            return b;
+        }
+        return fallback;
+    }
+
+    // Links that leave the app's own site open in the system default
+    // browser instead of inside the app, unless the user turns it off.
+    internal static bool ReadOpenLinksInDefaultBrowser(string dataDir) =>
+        ReadAppBool(dataDir, "openLinksInDefaultBrowser", true);
+
+    internal static void WriteOpenLinksInDefaultBrowser(string dataDir, bool value) =>
+        WriteAppSetting(dataDir, "openLinksInDefaultBrowser", JsonValue.Create(value));
+
+    // True when a navigation target is an http(s) page outside the
+    // app's own site family (the home host or one of its subdomains).
+    internal static bool LeavesSite(string? uriText, string homeHost)
+    {
+        if (string.IsNullOrEmpty(uriText) ||
+            !Uri.TryCreate(uriText, UriKind.Absolute, out var uri))
+        {
+            return false;
+        }
+        if (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps)
+        {
+            return false;
+        }
+        var host = uri.Host;
+        return host != homeHost &&
+               !host.EndsWith("." + homeHost, StringComparison.OrdinalIgnoreCase);
+    }
+
+    internal static void OpenInDefaultBrowser(string uri)
+    {
+        try
+        {
+            Process.Start(new ProcessStartInfo(uri) { UseShellExecute = true });
+        }
+        catch { /* losing one hand-off beats breaking the app over it */ }
     }
 
     // ---------- Muse Bridge (v2) ----------
@@ -370,6 +462,17 @@ public sealed class MainForm : Form
         AddRetentionItem("Keep 30 days", 30);
         AddRetentionItem("Keep forever", 0);
         menu.Items.Add(retentionMenu);
+        var linksItem = new ToolStripMenuItem("Open links in default browser")
+        {
+            CheckOnClick = true,
+            Checked = ReadOpenLinksInDefaultBrowser(_dataDir),
+        };
+        linksItem.Click += (_, _) =>
+        {
+            try { WriteOpenLinksInDefaultBrowser(_dataDir, linksItem.Checked); }
+            catch { /* links keep following the value already on disk */ }
+        };
+        menu.Items.Add(linksItem);
         menu.Items.Add("Quit Muse", null, (_, _) => Close());
 
         _tray = new NotifyIcon

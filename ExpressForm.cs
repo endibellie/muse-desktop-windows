@@ -40,6 +40,19 @@ public sealed class ExpressForm : Form
                         _web.CoreWebView2.Navigate(args.Uri);
                     }
                 };
+                // Same link rule as the main window, with adobe.com as
+                // the home site family: ordinary links that leave it
+                // open in the default browser when the setting is on.
+                // Popups are untouched (see MainForm).
+                _web.CoreWebView2.NavigationStarting += (_, args) =>
+                {
+                    if (MainForm.ReadOpenLinksInDefaultBrowser(dataDir) &&
+                        MainForm.LeavesSite(args.Uri, "adobe.com"))
+                    {
+                        args.Cancel = true;
+                        MainForm.OpenInDefaultBrowser(args.Uri);
+                    }
+                };
                 _ready = true;
                 _web.Source = new Uri("https://new.express.adobe.com");
             }
