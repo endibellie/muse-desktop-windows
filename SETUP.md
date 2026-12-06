@@ -1,6 +1,6 @@
 # Muse Bridge — setup
 
-Goal: your Muse, running in Meta's cloud, can work on this PC — files, programs, DaVinci Resolve, Adobe Express — over a private network. Nothing is exposed to the public internet. ~10 minutes, done together with your Muse in chat.
+Goal: your Muse, running in Meta's cloud, can work on this PC — files, programs, DaVinci Resolve — over a private network. Nothing is exposed to the public internet. ~10 minutes, done together with your Muse in chat.
 
 ## Step 1 — Install Tailscale on the PC
 
@@ -29,16 +29,6 @@ First, one fact decides the route: your Resolve edition + version (Resolve → H
 - **Free:** external scripting is blocked (since 19.1), so use the in-app route: copy the scripts from this repo's `lua/` folder into
   `%APPDATA%\Blackmagic Design\DaVinci Resolve\Support\Fusion\Scripts\Utility`
   and they appear under **Workspace → Scripts** inside Resolve. They cover project setup (bins), folder import, rough cuts from a clip list, section markers, LUT apply, the hero-grade pattern (you grade one clip by hand; the script copies that grade to the rest), and a project report your Muse can read back. Your Muse edits the list/path at the top of each script for each job. See `lua/README.md`.
-
-## Step 5 — Adobe Express
-
-Honest version: there is no Express desktop app with controls to plug into — Adobe ships Express as a web app, with no API. So the bridge gives your Muse three routes, in order of reliability:
-
-1. The bridge's own Express window (tray icon → *Open Adobe Express window*). Sign in there once. Because it's the bridge's window, your Muse can click its menus, type, and handle uploads.
-2. Launching your installed Express PWA / Edge app window and driving it with Windows UI automation + screenshots.
-3. Full file control around it: source images in, downloads and exports out.
-
-Opening projects, uploading assets, text edits, and exporting are the reliable parts. Dragging canvas elements pixel-perfect is screenshot-checked work — expect your Muse to verify visually as it goes.
 
 ## Safety controls you keep
 

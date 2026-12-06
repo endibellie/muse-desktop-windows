@@ -15,7 +15,7 @@
     <ApplicationIcon>app.ico</ApplicationIcon>
     <Version>2.3.2</Version>
     <Product>Muse</Product>
-    <Description>Muse desktop app for Windows on ARM — muse.ai in its own window, plus the Muse Bridge for local files, Resolve and Adobe Express.</Description>
+    <Description>Muse desktop app for Windows on ARM — muse.ai in its own window, plus the Muse Bridge for local files and Resolve.</Description>
   </PropertyGroup>
 
   <ItemGroup>
@@ -31,7 +31,7 @@
 
   <ItemGroup>
     <!-- Windows UI Automation, for driving apps that have no API
-         (Adobe Express PWA, Resolve menus, anything else). -->
+         (installed PWAs, Resolve menus, anything else). -->
     <Reference Include="UIAutomationClient" />
     <Reference Include="UIAutomationTypes" />
     <Reference Include="UIAutomationProvider" />

@@ -1,28 +1,18 @@
 using System;
-using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using System.Threading.Tasks;
 using System.Diagnostics;
 using System.Text.Json;
 
 namespace MuseDesktop;
 
 /// <summary>
-/// DaVinci Resolve + Adobe Express routes for the bridge.
+/// DaVinci Resolve routes for the bridge.
 /// Resolve has a real scripting API (Studio: external Python; Free:
-/// in-app Lua/Python scripts + file imports). Adobe Express has NO
-/// desktop API at all — it is a web app / PWA — so its routes are
-/// launch + a bridge-owned WebView window Muse can script + the
-/// generic UI-automation endpoints in BridgeServer.
+/// in-app Lua/Python scripts + file imports).
 /// </summary>
 internal static class BridgeApps
 {
-    // Wired by MainForm for the bridge-owned Express window.
-    public static Action? ExpressOpenWindow;
-    public static Func<string, Task<string>>? ExpressEvalJs;
-    public static Func<object>? ExpressWindowInfo;
-
     public static object? Route(BridgeServer server, BridgeServer.Request req, string path)
     {
         return path switch
@@ -31,11 +21,6 @@ internal static class BridgeApps
             "/resolve/launch" => ResolveLaunch(),
             "/resolve/python" => ResolvePython(req),
             "/resolve/queue-script" => ResolveQueueScript(req),
-            "/express/detect" => ExpressDetect(),
-            "/express/launch" => ExpressLaunch(req),
-            "/express/eval" => ExpressEval(req),
-            "/express/window-info" => ExpressWindowInfo?.Invoke()
-                ?? throw new Exception("express window support is not wired up"),
             _ => null,
         };
     }
@@ -217,99 +202,4 @@ internal static class BridgeApps
         };
     }
 
-    // ---------- Adobe Express ----------
-
-    public static object ExpressDetect()
-    {
-        var shortcuts = new List<string>();
-        var roots = new[]
-        {
-            Environment.GetFolderPath(Environment.SpecialFolder.StartMenu),
-            Environment.GetFolderPath(Environment.SpecialFolder.CommonStartMenu),
-        };
-        foreach (var root in roots)
-        {
-            if (!Directory.Exists(root)) continue;
-            try
-            {
-                foreach (var file in Directory.EnumerateFiles(root, "*.lnk", SearchOption.AllDirectories))
-                {
-                    if (Path.GetFileName(file).Contains("Express", StringComparison.OrdinalIgnoreCase))
-                    {
-                        shortcuts.Add(file);
-                    }
-                }
-            }
-            catch { }
-        }
-        var edge = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),
-            @"Microsoft\Edge\Application\msedge.exe");
-        if (!File.Exists(edge))
-        {
-            edge = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
-                @"Microsoft\Edge\Application\msedge.exe");
-        }
-        return new
-        {
-            shortcuts,
-            pwaInstalled = shortcuts.Count > 0,
-            edgePath = File.Exists(edge) ? edge : null,
-            webUrl = "https://new.express.adobe.com",
-            note = "Adobe Express has no native desktop app and no local API — Adobe ships it " +
-                   "as a web app / PWA (the Microsoft Store listing is a shell). Control routes: " +
-                   "launch the PWA/Edge app, use the bridge-owned Express window (/express/eval " +
-                   "runs page JS for menus, text, uploads), the generic /ui/* automation + " +
-                   "screenshots, and /files/* for its uploads, downloads and exports.",
-        };
-    }
-
-    private static object ExpressLaunch(BridgeServer.Request req)
-    {
-        var mode = BridgeServer.GetStringOpt(req, "mode", "window");
-        switch (mode)
-        {
-            case "window":
-                ExpressOpenWindow?.Invoke();
-                return new { launched = "bridge-window" };
-            case "edge":
-            {
-                var det = (dynamic)ExpressDetect();
-                string? edgePath = det.edgePath;
-                if (edgePath is null) throw new Exception("Microsoft Edge not found");
-                var proc = Process.Start(new ProcessStartInfo(edgePath,
-                    "--app=https://new.express.adobe.com") { UseShellExecute = true });
-                return new { launched = "edge-app", pid = proc?.Id };
-            }
-            case "browser":
-            {
-                var proc = Process.Start(new ProcessStartInfo("https://new.express.adobe.com")
-                    { UseShellExecute = true });
-                return new { launched = "default-browser", pid = proc?.Id };
-            }
-            case "pwa":
-            {
-                var det = (dynamic)ExpressDetect();
-                var shortcuts = (List<string>)det.shortcuts;
-                if (shortcuts.Count == 0)
-                {
-                    throw new Exception("No Adobe Express shortcut found. Install it from the " +
-                        "Microsoft Store, or use mode \"edge\" / \"window\".");
-                }
-                var proc = Process.Start(new ProcessStartInfo(shortcuts[0]) { UseShellExecute = true });
-                return new { launched = "pwa", shortcut = shortcuts[0], pid = proc?.Id };
-            }
-            default:
-                throw new Exception("mode must be window, edge, browser, or pwa");
-        }
-    }
-
-    private static object ExpressEval(BridgeServer.Request req)
-    {
-        var script = BridgeServer.GetString(req, "script");
-        if (ExpressEvalJs is null) throw new Exception("express window support is not wired up");
-        var result = ExpressEvalJs(script).GetAwaiter().GetResult();
-        return new { result };
-    }
 }

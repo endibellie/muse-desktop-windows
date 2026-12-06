@@ -31,7 +31,6 @@ public sealed class MainForm : Form
 
     private BridgeServer? _bridge;
     private NotifyIcon? _tray;
-    private ExpressForm? _expressForm;
     private Button _btnBack = null!;
     private Button _btnForward = null!;
     private Label _urlLabel = null!;
@@ -124,12 +123,9 @@ public sealed class MainForm : Form
         topGroup.Controls.Add(btnHome);
         sidebar.Controls.Add(topGroup);
 
-        var bottomGroup = new Panel { Dock = DockStyle.Bottom, Height = 116, BackColor = Color.Transparent };
-        var btnExpress = SideButton("\uE8B9", "Adobe Express window", () => ShowExpressWindow());
-        btnExpress.Location = new Point(6, 6);
+        var bottomGroup = new Panel { Dock = DockStyle.Bottom, Height = 62, BackColor = Color.Transparent };
         var btnBridge = SideButton("\uE713", "Bridge status", () => ShowBridgeStatus());
-        btnBridge.Location = new Point(6, 60);
-        bottomGroup.Controls.Add(btnExpress);
+        btnBridge.Location = new Point(6, 6);
         bottomGroup.Controls.Add(btnBridge);
         sidebar.Controls.Add(bottomGroup);
 
@@ -521,27 +517,6 @@ public sealed class MainForm : Form
             _bridge = new BridgeServer(_dataDir);
             BridgeServer.UiThreadInvoke = action => BeginInvoke(action);
             _bridge.Start();
-
-            BridgeApps.ExpressOpenWindow = () => BeginInvoke(new Action(ShowExpressWindow));
-            BridgeApps.ExpressEvalJs = script =>
-            {
-                var tcs = new TaskCompletionSource<string>();
-                BeginInvoke(new Action(async () =>
-                {
-                    try
-                    {
-                        ShowExpressWindow();
-                        tcs.TrySetResult(await _expressForm!.EvalAsync(script));
-                    }
-                    catch (Exception ex)
-                    {
-                        tcs.TrySetResult("{\"error\":" + JsonSerializer.Serialize(ex.Message) + "}");
-                    }
-                }));
-                return tcs.Task;
-            };
-            BridgeApps.ExpressWindowInfo = () =>
-                _expressForm?.Info() ?? new { ready = false, note = "express window not opened yet" };
         }
         catch (Exception ex)
         {
@@ -552,21 +527,10 @@ public sealed class MainForm : Form
 
     private string? LastBridgeError { get; set; }
 
-    private void ShowExpressWindow()
-    {
-        _expressForm ??= new ExpressForm(_dataDir);
-        if (!_expressForm.Visible)
-        {
-            _expressForm.Show();
-        }
-        _expressForm.Activate();
-    }
-
     private void SetupTray()
     {
         var menu = new ContextMenuStrip();
         menu.Items.Add("Bridge status…", null, (_, _) => ShowBridgeStatus());
-        menu.Items.Add("Open Adobe Express window", null, (_, _) => ShowExpressWindow());
         menu.Items.Add(new ToolStripSeparator());
         var pauseItem = new ToolStripMenuItem("Pause bridge");
         pauseItem.Click += (_, _) =>
