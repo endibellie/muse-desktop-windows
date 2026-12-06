@@ -333,6 +333,17 @@ public sealed class MainForm : Form
             UpdateTrayText();
         };
         menu.Items.Add(pauseItem);
+        var lanItem = new ToolStripMenuItem("Bridge on local network (restart to apply)")
+        {
+            CheckOnClick = true,
+            Checked = BridgeServer.ReadListenOnLocalNetwork(_dataDir),
+        };
+        lanItem.Click += (_, _) =>
+        {
+            try { BridgeServer.WriteListenOnLocalNetwork(_dataDir, lanItem.Checked); }
+            catch { /* the status window shows the scope actually in effect */ }
+        };
+        menu.Items.Add(lanItem);
         menu.Items.Add("Quit Muse", null, (_, _) => Close());
 
         _tray = new NotifyIcon
@@ -383,7 +394,7 @@ public sealed class MainForm : Form
         {
             Text = "Muse Bridge",
             Width = 560,
-            Height = 430,
+            Height = 450,
             StartPosition = FormStartPosition.CenterParent,
             FormBorderStyle = FormBorderStyle.FixedDialog,
             MaximizeBox = false,
@@ -396,6 +407,10 @@ public sealed class MainForm : Form
             Text =
                 "Bridge: " + (_bridge?.Running == true ? "running" : "NOT running") +
                 (_bridge?.Paused == true ? " (paused)" : "") + "\n" +
+                "Listening scope: " + (_bridge is null ? "(no bridge)"
+                    : _bridge.ListenOnLocalNetwork
+                        ? "all network interfaces (local network opt-in is on)"
+                        : "this PC and Tailscale addresses only") + "\n" +
                 (LastBridgeError is not null ? "Error: " + LastBridgeError + "\n" : "") +
                 (_bridge?.LastError is not null ? "Error: " + _bridge.LastError + "\n" : "") +
                 "\nAddresses (give Muse the Tailscale one):\n" +
