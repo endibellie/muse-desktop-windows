@@ -1,6 +1,6 @@
 # Muse Bridge — design
 
-A small HTTP/JSON API that lives **inside** the Muse desktop app and lets your Muse work on the PC the app runs on: manage all files, run programs, drive DaVinci Resolve, and work in Adobe Express.
+A small HTTP/JSON API that lives **inside** the Muse desktop app and lets your Muse work on the PC the app runs on: manage all files, run programs, and drive DaVinci Resolve.
 
 ## Architecture
 
@@ -56,13 +56,6 @@ All endpoints are `POST` with a JSON body (except `/health` and `/info`, which a
 - `/resolve/launch`
 - `/resolve/python` — runs the bundled `helpers/resolve_helper.py` (Studio external-scripting route): projects, media pool import/bins, timelines create/append clips, markers, LUT/CDL apply, render queue add/start/status
 - **Free edition:** external scripting is blocked by Blackmagic, so the bridge instead prepares Lua scripts that run inside Resolve (Workspace → Scripts) — see `lua/`
-
-**Adobe Express**
-
-- Express has no desktop app or API (web/PWA only, Adobe-confirmed), so:
-- `/express/launch` — opens the bridge-owned WebView2 Express window
-- `/express/detect`, `/express/eval` — inspect and script that window
-- plus `/apps/*` UI automation against an installed Express PWA, and full file handling around it
 
 ## Known limits
 
