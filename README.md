@@ -2,6 +2,22 @@
 
 An unofficial desktop app for [Muse](https://muse.ai) (Meta's personal AI agent) on Windows, plus **Muse Bridge**: a small local service built into the app that lets your Muse work on your own PC — manage files, run programs and scripts, drive DaVinci Resolve, and help in Adobe Express — over a private network that only you control.
 
+## About this fork
+
+This is a fork of [treshepard/muse-desktop-windows](https://github.com/treshepard/muse-desktop-windows), kept under the same MIT license. The original README follows below, unchanged.
+
+This fork exists to provide automated builds. Every release publishes ready-to-run downloads for both 64-bit Intel and AMD PCs (win-x64) and ARM64 PCs, built by GitHub Actions from this source, so nobody has to install build tools to get the app. Downloads are on the [releases page](https://github.com/endibellie/muse-desktop-windows/releases).
+
+What this fork changes in v2.3.2:
+
+- The bridge now listens only on the PC itself and its Tailscale addresses by default, with a tray opt-in for listening on the local network.
+- The bridge log records what each call did, and entries can be kept for 7 days, 30 days, or forever.
+- A tray setting chooses whether links open in the default browser or inside the app, and it defaults to the browser.
+- Launching the app twice brings the existing window forward instead of opening a second copy.
+- The app quietly checks for new versions on startup and shows a tray notice when one exists.
+
+Changes in this fork are tracked in its issues and pull requests.
+
 Meta ships Muse apps for Mac, iOS, and Android, but (as of November 2026) there is no official Windows app — Windows users get the web app only, and the web app can't touch your local files or programs. This project fills that gap.
 
 > **Not affiliated with Meta.** This is a community project. It is also *not* for Muse Code (Meta's separate terminal coding agent) — this is for the personal Muse agent.
