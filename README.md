@@ -1,3 +1,5 @@
+*unfinished state, ongoing project*
+
 # Muse Desktop for Windows — with Muse Bridge
 
 An unofficial desktop app for [Muse](https://muse.ai) (Meta's personal AI agent) on Windows, plus **Muse Bridge**: a small local service built into the app that lets your Muse work on your own PC — manage files, run programs and scripts, drive DaVinci Resolve, and help in Adobe Express — over a private network that only you control.
